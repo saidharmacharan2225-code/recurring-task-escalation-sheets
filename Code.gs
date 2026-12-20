@@ -577,6 +577,15 @@ function orderTabs_(state) {
     ss.setActiveSheet(sh);
     ss.moveActiveSheet(i + 1);
   });
+  // Headers alone autosize too narrow for what the logs will hold.
+  var widths = {};
+  widths[TAB.mail] = widths['Demo Run Evidence'] = [130, 80, 320, 460, 260, 100];
+  widths[TAB.audit] = [130, 220, 160, 140, 420];
+  widths[TAB.cycles] = [110, 70, 170, 100, 80, 120, 70, 120, 160, 260, 50, 120, 120, 120, 120, 120, 160, 260, 120, 260, 120];
+  Object.keys(widths).forEach(function (name) {
+    var sheet = ss.getSheetByName(name);
+    if (sheet) widths[name].forEach(function (w, i) { sheet.setColumnWidth(i + 1, w); });
+  });
   var blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0) ss.deleteSheet(blank);
   ss.setActiveSheet(ss.getSheetByName(TAB.start));
