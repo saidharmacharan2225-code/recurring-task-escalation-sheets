@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Allo recurring ops: engine tests</title>
+<style>body{font:14px/1.5 system-ui;margin:24px;max-width:900px}pre{background:#f4f4f4;padding:8px}</style>
+<h1>Engine tests</h1>
+<p id="summary">Running...</p>
+<div id="out"></div>
+<script src="../src/Engine.js"></script>
+<script src="../src/Tests.js"></script>
+<script>
+  var results = runScenarios();
+  var passed = results.filter(function (r) { return r.pass; }).length;
+  document.getElementById('summary').textContent = passed + ' of ' + results.length + ' scenarios passed';
+  results.forEach(function (r) {
+    var h = document.createElement('h3');
+    h.textContent = (r.pass ? 'PASS ' : 'FAIL ') + r.id + ' - ' + r.title;
+    var pre = document.createElement('pre');
+    pre.textContent = r.evidence.join('\n');
+    document.getElementById('out').append(h, pre);
+  });
+</script>
+</html>

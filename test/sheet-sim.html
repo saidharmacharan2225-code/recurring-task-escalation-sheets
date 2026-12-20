@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sheet adapter simulation</title>
+<pre id="out">Running...</pre>
+<script>
+// A small stand-in for the Google services, so the adapter runs end to end.
+var mails = [], triggers = [], books = {}, toasts = [];
+function Sheet(name) { this.name = name; this.cells = {}; this.formulas = {}; }
+Sheet.prototype = {
+  getName: function () { return this.name; },
+  getLastRow: function () { return this.extent(0); },
+  getLastColumn: function () { return this.extent(1); },
+  extent: function (axis) {
+    var self = this;
+    return Object.keys(this.cells).reduce(function (max, k) {
+      return self.cells[k] === '' ? max : Math.max(max, +k.split(',')[axis]);
+    }, 0);
+  },
+  getMaxRows: function () { return 1000; },
+  clear: function () { this.cells = {}; this.formulas = {}; return this; },
+  setColumnWidth: function () {}, setFrozenRows: function () {}, autoResizeColumns: function () {},
+  getRange: function (r, c, h, w) {
+    if (typeof r === 'string') { c = r.charCodeAt(0) - 64; r = +r.slice(1); }
+    return new Range(this, r, c, h || 1, w || 1);
+  }
+};
+function Range(s, r, c, h, w) { this.s = s; this.r = r; this.c = c; this.h = h; this.w = w; }
+Range.prototype = {
+  each: function (fn) {
+    for (var i = 0; i < this.h; i++) for (var j = 0; j < this.w; j++) fn((this.r + i) + ',' + (this.c + j), i, j);
+    return this;
+  },
+  getValues: function () {
+    var out = [], s = this.s;
+    this.each(function (k, i, j) { (out[i] = out[i] || [])[j] = k in s.cells ? s.cells[k] : ''; });
+    return out;
+  },
+  getDisplayValues: function () { return this.getValues().map(function (r) { return r.map(String); }); },
+  setValues: function (v) {
+    if (v.length !== this.h || v[0].length !== this.w) throw new Error('Size mismatch on ' + this.s.name);
+    var s = this.s;
+    return this.each(function (k, i, j) { s.cells[k] = v[i][j]; delete s.formulas[k]; });
+  },
+  setValue: function (v) { var s = this.s; return this.each(function (k) { s.cells[k] = v; delete s.formulas[k]; }); },
+  setFormula: function (f) { var s = this.s; return this.each(function (k) { s.formulas[k] = f; s.cells[k] = 'link'; }); },
+  getFormula: function () { return this.s.formulas[this.r + ',' + this.c] || ''; },
+  clear: function () { var s = this.s; return this.each(function (k) { delete s.cells[k]; delete s.formulas[k]; }); },
+  insertCheckboxes: function () { return this.setValue(false); },
+  getRow: function () { return this.r; }, getColumn: function () { return this.c; },
+  getNumRows: function () { return this.h; }, getSheet: function () { return this.s; }
+};
+['setWrap', 'setFontSize', 'setFontWeight', 'setFontColor', 'setBackground', 'setNumberFormat', 'clearDataValidations']
+  .forEach(function (m) { Range.prototype[m] = function () { return this; }; });
+var SpreadsheetApp = {
+  getActive: function () {
+    return {
+      getSheetByName: function (n) { return books[n] || null; },
+      insertSheet: function (n) { return (books[n] = new Sheet(n)); },
+      setSpreadsheetTimeZone: function () {}, setActiveSheet: function () {}, moveActiveSheet: function () {},
+      deleteSheet: function () {}, getUrl: function () { return 'https://sheet.example'; },
+      toast: function (t) { toasts.push(t); }
+    };
+  },
+  flush: function () {}
+};
+var Session = { getEffectiveUser: function () { return { getEmail: function () { return 'owner@example.com'; } }; } };
+var LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
+var MailApp = { sendEmail: function (m) { mails.push(m); } };
+var fakeNow = '2027-01-04 10:00';
+var Utilities = { formatDate: function (d, tz, f) { return f === 'yyyy-MM-dd' ? fakeNow.slice(0, 10) : fakeNow; },
+  getUuid: function () { return 'u' + Math.random().toString(36).slice(2); } };
+var ScriptApp = {
+  getProjectTriggers: function () { return triggers; }, deleteTrigger: function (t) { triggers.splice(triggers.indexOf(t), 1); },
+  newTrigger: function (fn) {
+    var b = { timeBased: function () { return b; }, everyMinutes: function () { return b; }, forSpreadsheet: function () { return b; },
+      onEdit: function () { return b; }, create: function () { triggers.push(fn); } };
+    return b;
+  }
+};
+</script>
+<script src="../src/Engine.js"></script>
+<script src="../src/Tests.js"></script>
+<script src="../src/Sheet.js"></script>
+<script>
+var lines = [], failed = 0;
+function check(label, ok) { lines.push((ok ? 'PASS  ' : 'FAIL  ') + label); if (!ok) failed++; }
+function rowOf(sheet, refCol, ref) {
+  for (var r = 1; r <= sheet.getLastRow(); r++) if (sheet.getRange(r, refCol).getValues()[0][0] === ref) return r;
+}
+function type(tab, row, col, value) {
+  var sh = books[tab];
+  sh.getRange(row, col).setValue(value);
+  handleEdit({ range: sh.getRange(row, col), user: { getEmail: function () { return ''; } } });
+}
+try {
+  setupWorkbook();
+  check('Setup builds every tab', ['Start Here', 'My Tasks - Employee A', 'Manager Desk', 'Cycles', 'Test Results'].every(function (n) { return books[n]; }));
+  check('Two triggers installed', triggers.length === 2);
+  var b = books['My Tasks - Employee B'], a = books['My Tasks - Employee A'];
+  type(b.name, rowOf(b, 8, 'PTA#1'), 5, 'nonsense');
+  check('Bad ticket explains itself in the row', /Ticket ID/.test(b.getRange(rowOf(b, 8, 'PTA#1'), 7).getValues()[0][0]));
+  type(b.name, rowOf(b, 8, 'PTA#1'), 5, 'OPS-1042');
+  check('Good ticket closes the cycle and the next appears', !!rowOf(b, 8, 'PTA#2') && loadState_().cycles.filter(function (c) { return c.id === 'PTA#1'; })[0].status === 'DONE');
+  var row = rowOf(a, 8, 'DOU@2027-01-04');
+  type(a.name, row, 5, 'Dispatch done, 2 orders pending with courier');
+  check('Daily text creates a WhatsApp link', a.getRange(row, 7).getFormula().indexOf('https://wa.me/?text=') > 0);
+  runAutomation();
+  check('Draft text and link survive a background run', a.getRange(rowOf(a, 8, 'DOU@2027-01-04'), 5).getValues()[0][0].indexOf('Dispatch') === 0 && a.getRange(rowOf(a, 8, 'DOU@2027-01-04'), 7).getFormula() !== '');
+  type(a.name, rowOf(a, 8, 'DOU@2027-01-04'), 6, true);
+  check('Ticking Posted closes the daily cycle', loadState_().cycles.filter(function (c) { return c.id === 'DOU@2027-01-04'; })[0].status === 'DONE');
+
+  mails.length = 0;
+  demoOverdue();
+  var alert = mails.filter(function (m) { return m.to === 'owner@example.com'; });
+  check('Demo sends the manager one alert: ' + (alert[0] && alert[0].subject), alert.length === 1 && /PENDING/.test(alert[0].subject));
+  var before = mails.length;
+  runAutomation(); runAutomation();
+  check('Repeat runs send nothing new', mails.length === before);
+  var m = books['Manager Desk'];
+  var mr = rowOf(m, 10, 'PTB#1');
+  type('Manager Desk', mr, 8, 'Following up with Employee C tonight');
+  runAutomation();
+  check('Manager note survives a background run', m.getRange(rowOf(m, 10, 'PTB#1'), 8).getValues()[0][0].indexOf('Following') === 0);
+  type('Manager Desk', rowOf(m, 10, 'PTB#1'), 7, true);
+  check('Acknowledge recorded', !!loadState_().cycles.filter(function (c) { return c.id === 'PTB#1'; })[0].ackAt);
+  demoEscalate();
+  check('Leadership receives an escalation', mails.some(function (x) { return x.to === 'owner+leadership@example.com'; }));
+  var st = loadState_();
+  var c = st.cycles.filter(function (x) { return x.l1At && x.status === 'OPEN'; })[0];
+  check('Web link refuses a wrong token', ackFromWeb(c.id, 'bad', 'note here') === 'This link is not valid.');
+  runTestSuite();
+  check('Test suite writes results: ' + toasts[toasts.length - 1], /9 of 9/.test(toasts[toasts.length - 1]));
+  check('No mail was logged as failed', !JSON.stringify(books['Email Log'].cells).includes('FAILED'));
+} catch (e) {
+  lines.push('FAIL  crashed: ' + e.message + '\n' + e.stack); failed++;
+}
+document.getElementById('out').textContent = (failed ? failed + ' FAILED' : 'ALL PASSED') + '\n' + lines.join('\n');
+</script>
+</html>
